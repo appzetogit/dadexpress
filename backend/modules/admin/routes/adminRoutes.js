@@ -252,10 +252,25 @@ import {
   addManualAdjustment,
 } from "../../user/controllers/referralController.js";
 import zoneRoutes from "./zoneRoutes.js";
-import { authenticateAdmin } from "../middleware/adminAuth.js";
+import { authenticateAdmin, requireCustomerListAccess } from "../middleware/adminAuth.js";
+import { getMyCustomerAccess, listCustomerAccess, updateCustomerAccess } from "../controllers/customerAccessController.js";
 import { uploadMiddleware } from "../../../shared/services/storageService.js";
 
 const router = express.Router();
+
+// Employee (admin) image upload: single optional "profileImage" file, max 2MB
+const EMPLOYEE_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+const employeeImageUpload = (req, res, next) => {
+  uploadMiddleware.single("profileImage")(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ success: false, message: err.message || "Invalid image" });
+    }
+    if (req.file && req.file.size > EMPLOYEE_IMAGE_MAX_BYTES) {
+      return res.status(400).json({ success: false, message: "Image size must be 2 MB or less" });
+    }
+    next();
+  });
+};
 
 // Debug: Log route file loading
 console.log("📦 Loading adminRoutes.js - All routes will be registered");
@@ -313,7 +328,7 @@ router.post("/delivery-boy-wallet/adjustment", addWalletAdjustment);
 // Admin Management
 router.get("/admins", getAdmins);
 router.get("/admins/:id", getAdminById);
-router.post("/admins", createAdmin);
+router.post("/admins", employeeImageUpload, createAdmin);
 router.put("/admins/:id", updateAdmin);
 router.delete("/admins/:id", deleteAdmin);
 
@@ -327,7 +342,12 @@ router.put("/settings/change-password", changeAdminPassword);
 // User Management
 router.get("/users", getUsers);
 router.get("/users/:id", getUserById);
-router.put("/users/:id/status", updateUserStatus);
+router.put("/users/:id/status", requireCustomerListAccess, updateUserStatus);
+
+// Customer list access (which admins can see the Customer list)
+router.get("/customer-access/me", getMyCustomerAccess);
+router.get("/customer-access", requireCustomerListAccess, listCustomerAccess);
+router.put("/customer-access/:adminId", requireCustomerListAccess, updateCustomerAccess);
 router.get("/customer-wallet-report", getCustomerWalletReport);
 
 // Restaurant Management

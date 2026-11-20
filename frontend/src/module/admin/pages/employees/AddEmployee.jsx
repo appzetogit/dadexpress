@@ -1,16 +1,20 @@
-import { useState } from "react"
+import { useState, useMemo, useEffect } from "react"
+import { useNavigate } from "react-router-dom"
 import { UserPlus, User, Eye, EyeOff, Upload, ChevronDown } from "lucide-react"
+import { adminAPI } from "@/lib/api"
+import { toast } from "sonner"
 
 export default function AddEmployee() {
+  const navigate = useNavigate()
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [formData, setFormData] = useState({
     firstName: "",
     lastName: "",
-    zone: "All",
     role: "",
     phone: "",
-    phoneCode: "+1",
+    phoneCode: "+91",
     employeeImage: null,
     email: "",
     password: "",
@@ -23,24 +27,69 @@ export default function AddEmployee() {
 
   const handleFileUpload = (field, file) => {
     if (file) {
+      if (!["image/jpeg", "image/jpg", "image/png", "image/gif"].includes(file.type)) {
+        toast.error("Image format must be jpg, png, jpeg or gif")
+        return
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        toast.error("Image size must be 2 MB or less")
+        return
+      }
       setFormData(prev => ({ ...prev, [field]: file }))
     }
   }
 
-  const handleSubmit = (e) => {
+  // Preview URL for selected employee image
+  const imagePreview = useMemo(
+    () => (formData.employeeImage ? URL.createObjectURL(formData.employeeImage) : null),
+    [formData.employeeImage]
+  )
+  useEffect(() => {
+    return () => { if (imagePreview) URL.revokeObjectURL(imagePreview) }
+  }, [imagePreview])
+
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    console.log("Form submitted:", formData)
-    alert("Employee added successfully!")
+    if (isSubmitting) return
+
+    const name = `${formData.firstName} ${formData.lastName}`.trim()
+    const email = formData.email.trim()
+
+    if (!formData.firstName.trim()) return toast.error("First name is required")
+    if (!email || !/^\S+@\S+\.\S+$/.test(email)) return toast.error("Valid email is required")
+    if (formData.password.length < 8) return toast.error("Password must be at least 8 characters")
+    if (formData.password !== formData.confirmPassword) return toast.error("Passwords do not match")
+
+    const phoneDigits = formData.phone.replace(/\D/g, "")
+
+    try {
+      setIsSubmitting(true)
+      const payload = new FormData()
+      payload.append("name", name)
+      payload.append("email", email)
+      payload.append("password", formData.password)
+      if (phoneDigits) payload.append("phone", `${formData.phoneCode}${phoneDigits}`)
+      if (formData.employeeImage) payload.append("profileImage", formData.employeeImage)
+
+      await adminAPI.createAdmin(payload)
+      toast.success("Employee added successfully. They can now login to admin panel.")
+      handleReset()
+      // Go back to Customer list, where access can be given from "Manage Access"
+      navigate("/admin/customers")
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to add employee")
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const handleReset = () => {
     setFormData({
       firstName: "",
       lastName: "",
-      zone: "All",
       role: "",
       phone: "",
-      phoneCode: "+1",
+      phoneCode: "+91",
       employeeImage: null,
       email: "",
       password: "",
@@ -103,26 +152,6 @@ export default function AddEmployee() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {/* Zone */}
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-2">
-                      Zone
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={formData.zone}
-                        onChange={(e) => handleInputChange("zone", e.target.value)}
-                        className="w-full px-4 py-2.5 pr-8 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm appearance-none cursor-pointer"
-                      >
-                        <option value="All">All</option>
-                        <option value="Zone 1">Zone 1</option>
-                        <option value="Zone 2">Zone 2</option>
-                        <option value="Zone 3">Zone 3</option>
-                      </select>
-                      <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
-                    </div>
-                  </div>
-
                   {/* Role */}
                   <div>
                     <label className="block text-sm font-semibold text-slate-700 mb-2">
@@ -156,10 +185,7 @@ export default function AddEmployee() {
                         onChange={(e) => handleInputChange("phoneCode", e.target.value)}
                         className="px-4 py-2.5 pr-8 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm appearance-none cursor-pointer"
                       >
-                        <option value="+1">🇺🇸 +1</option>
                         <option value="+91">🇮🇳 +91</option>
-                        <option value="+44">🇬🇧 +44</option>
-                        <option value="+212">🇲🇦 +212</option>
                       </select>
                       <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
                     </div>
@@ -188,8 +214,12 @@ export default function AddEmployee() {
                     id="employee-image-upload"
                   />
                   <label htmlFor="employee-image-upload" className="cursor-pointer">
-                    <Upload className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-                    <p className="text-sm font-medium text-slate-700 mb-1">Upload Image</p>
+                    {imagePreview ? (
+                      <img src={imagePreview} alt="Employee" className="w-24 h-24 rounded-full object-cover mx-auto mb-3" />
+                    ) : (
+                      <Upload className="w-12 h-12 text-slate-400 mx-auto mb-3" />
+                    )}
+                    <p className="text-sm font-medium text-slate-700 mb-1">{imagePreview ? "Change Image" : "Upload Image"}</p>
                     <div className="text-xs text-slate-500 space-y-1 mt-2">
                       <p>Image format - jpg png jpeg gif</p>
                       <p>Image Size - maximum size 2 MB</p>
@@ -282,9 +312,10 @@ export default function AddEmployee() {
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-all shadow-md"
+              disabled={isSubmitting}
+              className="px-6 py-2.5 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-all shadow-md disabled:opacity-60"
             >
-              Submit
+              {isSubmitting ? "Saving..." : "Submit"}
             </button>
           </div>
         </form>

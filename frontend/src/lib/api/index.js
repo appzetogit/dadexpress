@@ -1262,6 +1262,28 @@ export const adminAPI = {
     });
   },
 
+  // Customer list access (which admins can see the Customer list)
+  getMyCustomerAccess: () => {
+    return apiClient.get("/admin/customer-access/me");
+  },
+  getCustomerAccessList: () => {
+    return apiClient.get("/admin/customer-access");
+  },
+  updateCustomerAccess: (adminId, hasAccess) => {
+    return apiClient.put(`/admin/customer-access/${adminId}`, { hasAccess });
+  },
+
+  // Create a new admin / employee account (used by Add Employee page)
+  createAdmin: (data) => {
+    // data can be FormData (with employee image) or a plain object
+    if (typeof FormData !== "undefined" && data instanceof FormData) {
+      return apiClient.post("/admin/admins", data, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+    }
+    return apiClient.post("/admin/admins", data);
+  },
+
   // Get restaurants
   getRestaurants: (params = {}) => {
     return apiClient.get(API_ENDPOINTS.ADMIN.RESTAURANTS, { params });

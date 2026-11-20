@@ -47,6 +47,7 @@ import {
 import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
 import { sidebarMenuData } from "../data/sidebarMenu"
+import { hasAdminPermission, refreshAdminPermission, onAdminPermissionsChanged, CUSTOMER_LIST_PERMISSION } from "../utils/adminPermissions"
 import { getCachedSettings, loadBusinessSettings } from "@/lib/utils/businessSettings"
 import quickSpicyLogo from "@/assets/quicky-spicy-logo.png"
 
@@ -225,16 +226,35 @@ export default function AdminSidebar({ isOpen = false, onClose, onCollapseChange
 
   const [expandedSections, setExpandedSections] = useState(getInitialExpandedState)
 
+  // Permission-based menu items (e.g. Customers needs "user_manage" permission)
+  const [permissionVersion, setPermissionVersion] = useState(0)
+  useEffect(() => {
+    const unsubscribe = onAdminPermissionsChanged(() => setPermissionVersion((v) => v + 1))
+    // Refresh from backend so newly granted/removed permission applies without re-login
+    refreshAdminPermission(CUSTOMER_LIST_PERMISSION)
+    return unsubscribe
+  }, [])
+
+  const permittedMenuData = useMemo(() => {
+    return sidebarMenuData
+      .map((item) => {
+        if (item.type !== "section") return item
+        const items = item.items.filter((subItem) => !subItem.permission || hasAdminPermission(subItem.permission))
+        return { ...item, items }
+      })
+      .filter((item) => item.type !== "section" || item.items.length > 0)
+  }, [permissionVersion])
+
   // Filter menu items based on search query
   const filteredMenuData = useMemo(() => {
     if (!searchQuery.trim()) {
-      return sidebarMenuData
+      return permittedMenuData
     }
 
     const query = searchQuery.toLowerCase().trim()
     const filtered = []
 
-    sidebarMenuData.forEach((item) => {
+    permittedMenuData.forEach((item) => {
       if (item.type === "link") {
         if (item.label.toLowerCase().includes(query)) {
           filtered.push(item)
@@ -272,7 +292,7 @@ export default function AdminSidebar({ isOpen = false, onClose, onCollapseChange
     })
 
     return filtered
-  }, [searchQuery])
+  }, [searchQuery, permittedMenuData])
 
   // Auto-expand sections with matches when searching
   useEffect(() => {

@@ -606,6 +606,12 @@ export const createAdmin = asyncHandler(async (req, res) => {
       adminData.phone = phone;
     }
 
+    // Optional employee image (multipart field "profileImage", parsed by multer)
+    if (req.file?.buffer) {
+      const uploaded = await uploadImage(req.file.buffer, { folder: "staff/admin-profile", resource_type: "image" });
+      adminData.profileImage = uploaded?.secure_url || uploaded?.url;
+    }
+
     const admin = await Admin.create(adminData);
 
     // Remove password from response

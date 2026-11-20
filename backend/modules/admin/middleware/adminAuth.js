@@ -65,5 +65,39 @@ export const authorizeAdmin = (...roles) => {
   };
 };
 
-export default { authenticateAdmin, authorizeAdmin };
+// Permission that controls Customer list access in admin panel
+export const CUSTOMER_LIST_PERMISSION = 'user_manage';
+
+/**
+ * Customer list is restricted only after at least one admin has been given access.
+ * Until then every admin can see it (prevents locking everyone out).
+ */
+export const isCustomerListRestricted = async () => {
+  return Boolean(await Admin.exists({ permissions: CUSTOMER_LIST_PERMISSION }));
+};
+
+export const canAdminViewCustomers = async (admin) => {
+  const permissions = Array.isArray(admin?.permissions) ? admin.permissions : [];
+  if (permissions.includes(CUSTOMER_LIST_PERMISSION)) return true;
+  return !(await isCustomerListRestricted());
+};
+
+/**
+ * Allows the request only if the logged-in admin has Customer list access
+ */
+export const requireCustomerListAccess = async (req, res, next) => {
+  try {
+    if (!req.user) {
+      return errorResponse(res, 401, 'Authentication required');
+    }
+    if (!(await canAdminViewCustomers(req.user))) {
+      return errorResponse(res, 403, 'Access denied. You do not have permission to view the Customer list.');
+    }
+    next();
+  } catch (error) {
+    return errorResponse(res, 500, 'Failed to check Customer list access');
+  }
+};
+
+export default { authenticateAdmin, authorizeAdmin, requireCustomerListAccess };
 

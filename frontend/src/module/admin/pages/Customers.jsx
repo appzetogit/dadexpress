@@ -1,12 +1,61 @@
 import { useState, useMemo, useEffect, useCallback } from "react"
+import { Link } from "react-router-dom"
 import { Search, Download, ChevronDown, Eye, FileDown, FileSpreadsheet, FileText, X, Mail, Phone, MapPin, Package, IndianRupee, Calendar as CalendarIcon, User, CheckCircle, XCircle } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { exportCustomersToCSV, exportCustomersToExcel, exportCustomersToPDF } from "../components/customers/customersExportUtils"
 import { adminAPI } from "@/lib/api"
 import { toast } from "sonner"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { refreshAdminPermission, CUSTOMER_LIST_PERMISSION } from "../utils/adminPermissions"
 
 export default function Customers() {
+  // Customer list is visible only to admins who have the Customer list permission
+  const [accessStatus, setAccessStatus] = useState("checking")
+  useEffect(() => {
+    let active = true
+    refreshAdminPermission(CUSTOMER_LIST_PERMISSION).then((allowed) => {
+      if (active) setAccessStatus(allowed ? "allowed" : "denied")
+    })
+    return () => { active = false }
+  }, [])
+
+  // "Manage Access" - give / remove Customer list access for other admins (saved in database)
+  const [showAccessDialog, setShowAccessDialog] = useState(false)
+  const [accessAdmins, setAccessAdmins] = useState([])
+  const [loadingAccessAdmins, setLoadingAccessAdmins] = useState(false)
+  const [updatingAccessId, setUpdatingAccessId] = useState(null)
+
+  const loadAccessAdmins = useCallback(async () => {
+    try {
+      setLoadingAccessAdmins(true)
+      const response = await adminAPI.getCustomerAccessList()
+      setAccessAdmins(response?.data?.data?.admins || [])
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to load admins")
+      setAccessAdmins([])
+    } finally {
+      setLoadingAccessAdmins(false)
+    }
+  }, [])
+
+  const openAccessDialog = () => {
+    setShowAccessDialog(true)
+    loadAccessAdmins()
+  }
+
+  const handleToggleAccess = async (adminItem) => {
+    try {
+      setUpdatingAccessId(adminItem.id)
+      await adminAPI.updateCustomerAccess(adminItem.id, !adminItem.hasAccess)
+      toast.success(!adminItem.hasAccess ? "Customer list access given" : "Customer list access removed")
+      await loadAccessAdmins()
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to update access")
+    } finally {
+      setUpdatingAccessId(null)
+    }
+  }
+
   const [searchQuery, setSearchQuery] = useState("")
   const [customers, setCustomers] = useState([])
   const [loading, setLoading] = useState(true)
@@ -67,11 +116,12 @@ export default function Customers() {
     }
   }, [currentPage, searchQuery, filters.orderDate, filters.status, filters.joiningDate, filters.sortBy])
 
-  // Fetch customers from API
+  // Fetch customers from API (only when admin has access)
   useEffect(() => {
+    if (accessStatus !== "allowed") return
     fetchCustomers()
 
-  }, [fetchCustomers])
+  }, [fetchCustomers, accessStatus])
 
   const handleToggleStatus = async (customerId) => {
     try {
@@ -161,6 +211,23 @@ export default function Customers() {
     if (cleaned.startsWith("91") && cleaned.length > 10) return cleaned.slice(2);
     return cleaned;
   };
+
+  if (accessStatus !== "allowed") {
+    return (
+      <div className="p-4 lg:p-6 bg-slate-50 min-h-screen">
+        <div className="max-w-7xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-10 text-center">
+          {accessStatus === "checking" ? (
+            <p className="text-slate-600">Checking access...</p>
+          ) : (
+            <>
+              <h2 className="text-lg font-semibold text-slate-900">Access denied</h2>
+              <p className="text-slate-600 mt-2">You do not have permission to view the Customer list.</p>
+            </>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="p-4 lg:p-6 bg-slate-50 min-h-screen">
@@ -293,6 +360,14 @@ export default function Customers() {
                 />
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               </div>
+
+              <button
+                onClick={openAccessDialog}
+                className="px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-2 transition-all"
+              >
+                <User className="w-4 h-4" />
+                <span className="text-black font-bold">Manage Access</span>
+              </button>
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -647,6 +722,57 @@ export default function Customers() {
               <div className="text-sm text-slate-500">No user details available</div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Manage Access Dialog - which admins can see the Customer list */}
+      <Dialog open={showAccessDialog} onOpenChange={setShowAccessDialog}>
+        <DialogContent className="max-w-lg bg-white p-0">
+          <DialogHeader className="px-6 pt-6 pb-3 border-b border-slate-200">
+            <DialogTitle className="text-lg font-semibold text-slate-900">Customer list access</DialogTitle>
+            <p className="text-sm text-slate-500">Only admins with access can see the Customer list.</p>
+            <div>
+              <Link
+                to="/admin/employees/add"
+                onClick={() => setShowAccessDialog(false)}
+                className="inline-flex items-center gap-2 mt-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              >
+                + Add new admin
+              </Link>
+            </div>
+          </DialogHeader>
+          <div className="px-6 py-4 max-h-[60vh] overflow-y-auto">
+            {loadingAccessAdmins ? (
+              <div className="py-8 text-center text-sm text-slate-500">Loading admins...</div>
+            ) : accessAdmins.length === 0 ? (
+              <div className="py-8 text-center text-sm text-slate-500">No admins found</div>
+            ) : (
+              <div className="space-y-2">
+                {accessAdmins.map((adminItem) => (
+                  <div key={adminItem.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 truncate">
+                        {adminItem.name || "Admin"}{adminItem.isCurrentAdmin ? " (You)" : ""}
+                      </p>
+                      <p className="text-xs text-slate-500 truncate">{adminItem.email}</p>
+                    </div>
+                    {adminItem.isCurrentAdmin && adminItem.hasAccess ? (
+                      <span className="text-xs font-medium text-slate-500 whitespace-nowrap">Has access</span>
+                    ) : (
+                      <button
+                        onClick={() => handleToggleAccess(adminItem)}
+                        disabled={updatingAccessId === adminItem.id}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${adminItem.hasAccess ? "bg-blue-600" : "bg-slate-300"}`}
+                        aria-label={adminItem.hasAccess ? "Remove access" : "Give access"}
+                      >
+                        <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${adminItem.hasAccess ? "translate-x-5" : "translate-x-0.5"}`} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </div>

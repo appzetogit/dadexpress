@@ -162,6 +162,7 @@ export const sidebarMenuData = [
         label: "Customers",
         path: "/admin/customers",
         icon: "Users",
+        permission: "customer_list", // Only admins given Customer list access see this
       },
     ],
   },
