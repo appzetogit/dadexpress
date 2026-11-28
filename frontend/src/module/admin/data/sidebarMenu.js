@@ -115,6 +115,12 @@ export const sidebarMenuData = [
         path: "/admin/order-detect-delivery",
         icon: "Truck",
       },
+      {
+        type: "link",
+        label: "Assign Riders",
+        path: "/admin/assign-riders",
+        icon: "Truck",
+      },
     ],
   },
   {

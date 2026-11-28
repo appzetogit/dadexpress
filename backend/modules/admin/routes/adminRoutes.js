@@ -224,6 +224,7 @@ import {
   deleteOrder,
   getSearchingDeliverymanOrders,
   assignDeliveryPartner,
+  bulkAssignDeliveryPartner,
   getRefundRequests,
   processRefund,
   getOngoingOrders,
@@ -537,6 +538,7 @@ router.patch("/orders/:id/reject", rejectOrder);
 router.delete("/orders/:id", deleteOrder);
 router.get("/orders/searching-deliveryman", getSearchingDeliverymanOrders);
 router.post("/orders/:id/assign-delivery-partner", assignDeliveryPartner);
+router.post("/orders/bulk-assign-delivery-partner", bulkAssignDeliveryPartner);
 router.get("/orders/ongoing", getOngoingOrders);
 router.get("/orders/transaction-report", getTransactionReport);
 router.get("/orders/restaurant-report", getRestaurantReport);

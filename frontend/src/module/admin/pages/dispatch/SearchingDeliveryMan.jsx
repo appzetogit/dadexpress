@@ -189,6 +189,7 @@ export default function SearchingDeliveryMan() {
         onViewOrder={handleViewOrder}
         onPrintOrder={handlePrintOrder}
         onAssigned={fetchOrders}
+        enableMultiSelect
       />
     </div>
   )

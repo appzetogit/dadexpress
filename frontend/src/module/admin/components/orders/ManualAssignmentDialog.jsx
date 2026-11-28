@@ -12,7 +12,9 @@ import { adminAPI } from "@/lib/api"
 import { toast } from "sonner"
 import { Loader2, Search, User, Phone, MapPin, Bike } from "lucide-react"
 
-export default function ManualAssignmentDialog({ isOpen, onOpenChange, order, onAssigned }) {
+export default function ManualAssignmentDialog({ isOpen, onOpenChange, order, orders, onAssigned }) {
+  // When "orders" (array) is passed, all of them are assigned to the selected rider at once
+  const isBulk = Array.isArray(orders) && orders.length > 0
   const [loading, setLoading] = useState(false)
   const [riders, setRiders] = useState([])
   const [searchTerm, setSearchTerm] = useState("")
@@ -63,12 +65,38 @@ export default function ManualAssignmentDialog({ isOpen, onOpenChange, order, on
       return
     }
 
+    if (isBulk) {
+      try {
+        setLoading(true)
+        const orderIds = orders.map((o) => o.id || o._id || o.orderId).filter(Boolean)
+        const response = await adminAPI.bulkAssignDeliveryPartner(orderIds, selectedRiderId)
+        const data = response?.data?.data
+
+        if (response?.data?.success && data?.assignedCount > 0) {
+          toast.success(response.data.message || `${data.assignedCount} order(s) assigned`)
+          if (data.skippedCount > 0) {
+            toast.warning(`${data.skippedCount} order(s) skipped: ${data.skipped.map((s) => `${s.id} (${s.reason})`).join(", ")}`)
+          }
+          onOpenChange(false)
+          onAssigned && onAssigned()
+        } else {
+          toast.error(response?.data?.message || "No orders were assigned")
+        }
+      } catch (error) {
+        console.error("Error bulk assigning rider:", error)
+        toast.error(error.response?.data?.message || "Failed to assign orders")
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+
     try {
       setLoading(true)
       const response = await adminAPI.assignDeliveryPartner(order.id || order._id, selectedRiderId)
 
       if (response?.data?.success) {
-        toast.success("Rider assigned successfully")
+        toast.success(response.data.message || "Rider assigned successfully")
         onAssigned && onAssigned()
         onOpenChange(false)
       } else {
@@ -97,7 +125,9 @@ export default function ManualAssignmentDialog({ isOpen, onOpenChange, order, on
             Assign Delivery Partner
           </DialogTitle>
           <p className="text-sm text-slate-500 mt-1">
-            Assign or replace a rider for Order #{order?.orderId || order?.id}
+            {isBulk
+              ? `Assign ${orders.length} selected order(s) to one rider`
+              : `Assign or replace a rider for Order #${order?.orderId || order?.id}`}
           </p>
         </DialogHeader>
 
@@ -201,7 +231,7 @@ export default function ManualAssignmentDialog({ isOpen, onOpenChange, order, on
               disabled={loading || !selectedRiderId}
               className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white min-w-[120px]"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Assign Rider"}
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : isBulk ? `Assign ${orders.length} Orders` : "Assign Rider"}
             </Button>
           </div>
         </DialogFooter>

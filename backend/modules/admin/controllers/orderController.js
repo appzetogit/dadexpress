@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { findNearestDeliveryBoys } from '../../order/services/deliveryAssignmentService.js';
 import { notifyMultipleDeliveryBoys, notifyDeliveryBoyNewOrder, notifyDeliveryBoyOrderCancelled } from '../../order/services/deliveryNotificationService.js';
 import Delivery from '../../delivery/models/Delivery.js';
+import notificationService from '../../../shared/services/notificationService.js';
 import { notifyUserOrderUpdate } from '../../order/services/userNotificationService.js';
 
 /**
@@ -2523,6 +2524,25 @@ export const assignDeliveryPartner = asyncHandler(async (req, res) => {
       return errorResponse(res, 404, "Delivery partner not found");
     }
 
+    // Order Transfer: order is already with another rider -> move it to the new rider (order is NOT cancelled)
+    const previousPartnerId = order.deliveryPartnerId ? order.deliveryPartnerId.toString() : null;
+    const isTransfer = !!previousPartnerId && previousPartnerId !== deliveryPartner._id.toString();
+
+    if (isTransfer) {
+      if (['delivered', 'cancelled', 'refunded', 'failed'].includes(order.status)) {
+        return errorResponse(res, 400, `Order is ${order.status}, it cannot be transferred`);
+      }
+      const phase = order.deliveryState?.currentPhase;
+      if (order.status === 'out_for_delivery' || ['en_route_to_delivery', 'at_delivery', 'completed'].includes(phase)) {
+        return errorResponse(res, 400, "Order is already picked up by the current rider, it cannot be transferred now");
+      }
+      // Fresh delivery flow for the new rider (new rider will accept the order again from his app)
+      order.deliveryState = {
+        status: 'pending',
+        currentPhase: 'assigned'
+      };
+    }
+
     // Update order with delivery partner
     order.deliveryPartnerId = deliveryPartner._id;
 
@@ -2538,8 +2558,9 @@ export const assignDeliveryPartner = asyncHandler(async (req, res) => {
       ...(order.assignmentInfo || {}),
       assignedAt: new Date(),
       assignmentType: 'manual_admin',
-      assignedBy: req.user._id,
-      notificationPhase: 'manual'
+      assignedBy: 'manual', // Must be a valid enum value of Order.assignmentInfo.assignedBy
+      notificationPhase: 'manual',
+      ...(isTransfer ? { deliveryPartnerId: deliveryPartner._id.toString() } : {})
     };
 
     await order.save();
@@ -2557,7 +2578,31 @@ export const assignDeliveryPartner = asyncHandler(async (req, res) => {
       console.error('Manual assign notification failed:', notifyErr);
     }
 
-    return successResponse(res, 200, "Delivery partner assigned successfully", {
+    // Order Transfer: inform the previous rider that this order is no longer with him
+    if (isTransfer) {
+      clearAdminOrdersCache();
+      try {
+        const previousPartner = await Delivery.findById(previousPartnerId).select('fcmToken fcmTokenMobile platform').lean();
+        const tokens = [];
+        if (previousPartner?.fcmToken) tokens.push({ token: previousPartner.fcmToken, platform: 'web' });
+        if (previousPartner?.fcmTokenMobile) tokens.push({ token: previousPartner.fcmTokenMobile, platform: 'app' });
+        for (const { token, platform } of tokens) {
+          notificationService.sendPushNotification(
+            token,
+            {
+              title: 'Order Reassigned',
+              body: `Order ${order.orderId} has been transferred to another rider by admin.`
+            },
+            { orderId: order.orderId, type: 'order_reassigned' },
+            previousPartner?.platform || platform
+          ).catch(err => console.error('Order transfer push to previous rider failed:', err));
+        }
+      } catch (prevNotifyErr) {
+        console.error('Order transfer notification to previous rider failed:', prevNotifyErr);
+      }
+    }
+
+    return successResponse(res, 200, isTransfer ? "Order transferred to new rider successfully" : "Delivery partner assigned successfully", {
       order: {
         id: order._id.toString(),
         orderId: order.orderId,
@@ -2568,6 +2613,119 @@ export const assignDeliveryPartner = asyncHandler(async (req, res) => {
   } catch (error) {
     console.error("Error manually assigning delivery partner:", error);
     return errorResponse(res, 500, "Failed to assign delivery partner");
+  }
+});
+
+/**
+ * Manually assign MULTIPLE orders to a single delivery partner at once
+ * POST /api/admin/orders/bulk-assign-delivery-partner
+ * Body: { orderIds: string[], deliveryPartnerId: string }
+ * Each order gets exactly the same treatment as single manual assignment above.
+ */
+export const bulkAssignDeliveryPartner = asyncHandler(async (req, res) => {
+  try {
+    const { orderIds, deliveryPartnerId } = req.body;
+
+    if (!deliveryPartnerId) {
+      return errorResponse(res, 400, "Delivery partner ID is required");
+    }
+
+    if (!Array.isArray(orderIds) || orderIds.length === 0) {
+      return errorResponse(res, 400, "Please select at least one order");
+    }
+
+    const deliveryPartner = await Delivery.findById(deliveryPartnerId);
+    if (!deliveryPartner) {
+      return errorResponse(res, 404, "Delivery partner not found");
+    }
+
+    const uniqueOrderIds = [...new Set(orderIds.map((id) => String(id)))];
+    const assigned = [];
+    const skipped = [];
+
+    for (const id of uniqueOrderIds) {
+      try {
+        const order = await findOrderByIdOrOrderId(id);
+        if (!order) {
+          skipped.push({ id, reason: "Order not found" });
+          continue;
+        }
+
+        // Finished orders cannot be assigned to a rider
+        if (["delivered", "cancelled", "refunded", "failed"].includes(order.status)) {
+          skipped.push({ id: order.orderId || id, reason: `Order is ${order.status}` });
+          continue;
+        }
+
+        // Do not take away an order that a rider already has (e.g. a rider accepted it meanwhile)
+        if (order.deliveryPartnerId) {
+          const alreadySameRider = order.deliveryPartnerId.toString() === deliveryPartner._id.toString();
+          skipped.push({
+            id: order.orderId || id,
+            reason: alreadySameRider ? "Already assigned to this rider" : "Already assigned to another rider"
+          });
+          continue;
+        }
+
+        // Same steps as single manual assignment
+        order.deliveryPartnerId = deliveryPartner._id;
+
+        if (order.status === 'pending') {
+          order.status = 'confirmed';
+          order.tracking.confirmed = { status: true, timestamp: new Date() };
+        }
+
+        order.assignmentInfo = {
+          ...(order.assignmentInfo || {}),
+          assignedAt: new Date(),
+          assignmentType: 'manual_admin',
+          assignedBy: 'manual', // Must be a valid enum value of Order.assignmentInfo.assignedBy
+          notificationPhase: 'manual'
+        };
+
+        await order.save();
+
+        const populatedOrder = await Order.findById(order._id)
+          .populate('userId', 'name phone')
+          .populate('restaurantId', 'name address location phone ownerPhone')
+          .lean();
+
+        try {
+          await notifyDeliveryBoyNewOrder(populatedOrder, deliveryPartner._id);
+        } catch (notifyErr) {
+          console.error('Bulk manual assign notification failed:', notifyErr);
+        }
+
+        assigned.push({
+          id: order._id.toString(),
+          orderId: order.orderId,
+          status: order.status
+        });
+      } catch (orderError) {
+        console.error(`Error assigning order ${id} in bulk:`, orderError);
+        skipped.push({ id, reason: "Failed to assign" });
+      }
+    }
+
+    if (assigned.length > 0) {
+      clearAdminOrdersCache();
+    }
+
+    return successResponse(
+      res,
+      200,
+      `${assigned.length} order(s) assigned to ${deliveryPartner.name}${skipped.length ? `, ${skipped.length} skipped` : ''}`,
+      {
+        deliveryPartnerName: deliveryPartner.name,
+        assignedCount: assigned.length,
+        skippedCount: skipped.length,
+        assigned,
+        skipped
+      }
+    );
+  } catch (error) {
+    console.error("Error bulk assigning delivery partner:", error);
+    return errorResponse(res, 500, "Failed to assign orders");
   }
 });
 

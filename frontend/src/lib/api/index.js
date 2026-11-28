@@ -1659,6 +1659,14 @@ export const adminAPI = {
     );
   },
 
+  // Assign multiple orders to one delivery partner at once
+  bulkAssignDeliveryPartner: (orderIds, deliveryPartnerId) => {
+    return apiClient.post("/admin/orders/bulk-assign-delivery-partner", {
+      orderIds,
+      deliveryPartnerId,
+    });
+  },
+
   // Get transaction report
   getTransactionReport: (params = {}) => {
     return apiClient.get(API_ENDPOINTS.ADMIN.ORDERS_TRANSACTION_REPORT, {

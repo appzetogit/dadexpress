@@ -2,21 +2,68 @@ import { useState, useEffect, useMemo } from "react"
 import { Eye, Printer, ArrowUpDown, Bike, UserPlus } from "lucide-react"
 import ManualAssignmentDialog from "./ManualAssignmentDialog"
 
-export default function DispatchOrdersTable({ orders, visibleColumns, onViewOrder, onPrintOrder, onAssigned }) {
+export default function DispatchOrdersTable({ orders, visibleColumns, onViewOrder, onPrintOrder, onAssigned, enableMultiSelect = false }) {
   const [currentPage, setCurrentPage] = useState(1)
   const [assigningOrder, setAssigningOrder] = useState(null)
+  // Multiple order assignment: selected order keys + bulk assign dialog
+  const [selectedOrderKeys, setSelectedOrderKeys] = useState(() => new Set())
+  const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false)
   const itemsPerPage = 10
   const totalPages = Math.ceil(orders.length / itemsPerPage)
-  
+
   useEffect(() => {
     setCurrentPage(1)
   }, [orders.length])
-  
+
   const paginatedOrders = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage
     const end = start + itemsPerPage
     return orders.slice(start, end)
   }, [orders, currentPage])
+
+  const getOrderKey = (order) => String(order.id || order._id || order.orderId)
+
+  // Keep selection only for orders still in the list (e.g. after assigning / refresh)
+  useEffect(() => {
+    setSelectedOrderKeys((prev) => {
+      if (prev.size === 0) return prev
+      const available = new Set(orders.map(getOrderKey))
+      const next = new Set([...prev].filter((key) => available.has(key)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [orders])
+
+  const selectedOrders = useMemo(
+    () => orders.filter((order) => selectedOrderKeys.has(getOrderKey(order))),
+    [orders, selectedOrderKeys]
+  )
+  const allOnPageSelected = paginatedOrders.length > 0 && paginatedOrders.every((order) => selectedOrderKeys.has(getOrderKey(order)))
+
+  const toggleOrderSelection = (order) => {
+    const key = getOrderKey(order)
+    setSelectedOrderKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const togglePageSelection = () => {
+    setSelectedOrderKeys((prev) => {
+      const next = new Set(prev)
+      paginatedOrders.forEach((order) => {
+        if (allOnPageSelected) next.delete(getOrderKey(order))
+        else next.add(getOrderKey(order))
+      })
+      return next
+    })
+  }
+
+  const handleBulkAssigned = () => {
+    setSelectedOrderKeys(new Set())
+    onAssigned && onAssigned()
+  }
 
   if (orders.length === 0) {
     return (
@@ -36,10 +83,48 @@ export default function DispatchOrdersTable({ orders, visibleColumns, onViewOrde
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+      {enableMultiSelect && (
+        <div className="px-6 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-slate-600">
+            {selectedOrders.length > 0
+              ? <><span className="font-semibold text-slate-900">{selectedOrders.length}</span> order(s) selected</>
+              : "Select orders to assign them to one rider"}
+          </span>
+          <div className="flex items-center gap-2">
+            {selectedOrders.length > 0 && (
+              <button
+                onClick={() => setSelectedOrderKeys(new Set())}
+                className="px-3 py-1.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-all"
+              >
+                Clear
+              </button>
+            )}
+            <button
+              onClick={() => setIsBulkAssignOpen(true)}
+              disabled={selectedOrders.length === 0}
+              className="px-3 py-1.5 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-all"
+            >
+              <UserPlus className="w-4 h-4" />
+              Assign Rider{selectedOrders.length > 0 ? ` (${selectedOrders.length})` : ""}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="overflow-x-hidden">
         <table className="w-full">
           <thead className="bg-slate-50 border-b border-slate-200">
             <tr>
+              {enableMultiSelect && (
+                <th className="pl-6 py-4 w-10 text-left">
+                  <input
+                    type="checkbox"
+                    checked={allOnPageSelected}
+                    onChange={togglePageSelection}
+                    className="w-4 h-4 cursor-pointer accent-blue-600"
+                    title="Select all on this page"
+                  />
+                </th>
+              )}
               {visibleColumns.sl && (
                 <th className="px-6 py-4 text-left text-[10px] font-bold text-slate-700 uppercase tracking-wider">
                   <div className="flex items-center gap-2">
@@ -109,6 +194,16 @@ export default function DispatchOrdersTable({ orders, visibleColumns, onViewOrde
                 key={order.id || order.orderId} 
                 className="hover:bg-slate-50 transition-colors"
               >
+                {enableMultiSelect && (
+                  <td className="pl-6 py-4 w-10">
+                    <input
+                      type="checkbox"
+                      checked={selectedOrderKeys.has(getOrderKey(order))}
+                      onChange={() => toggleOrderSelection(order)}
+                      className="w-4 h-4 cursor-pointer accent-blue-600"
+                    />
+                  </td>
+                )}
                 {visibleColumns.sl && (
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className="text-sm font-medium text-slate-700">{order.sl || (currentPage - 1) * itemsPerPage + index + 1}</span>
@@ -201,6 +296,15 @@ export default function DispatchOrdersTable({ orders, visibleColumns, onViewOrde
         order={assigningOrder}
         onAssigned={onAssigned}
       />
+
+      {enableMultiSelect && (
+        <ManualAssignmentDialog
+          isOpen={isBulkAssignOpen}
+          onOpenChange={setIsBulkAssignOpen}
+          orders={selectedOrders}
+          onAssigned={handleBulkAssigned}
+        />
+      )}
       
       {totalPages > 1 && (
         <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
