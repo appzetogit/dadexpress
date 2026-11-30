@@ -69,6 +69,7 @@ export default function AddEmployee() {
       payload.append("email", email)
       payload.append("password", formData.password)
       if (phoneDigits) payload.append("phone", `${formData.phoneCode}${phoneDigits}`)
+      if (formData.role) payload.append("role", formData.role)
       if (formData.employeeImage) payload.append("profileImage", formData.employeeImage)
 
       await adminAPI.createAdmin(payload)
@@ -167,6 +168,8 @@ export default function AddEmployee() {
                         <option value="manager">Manager</option>
                         <option value="customer-care">Customer Care Executive</option>
                         <option value="admin">Admin</option>
+                        <option value="calling-team">Calling Team</option>
+                        <option value="staff">Staff</option>
                       </select>
                       <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
                     </div>

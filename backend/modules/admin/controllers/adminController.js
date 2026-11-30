@@ -572,11 +572,17 @@ export const getAdminById = asyncHandler(async (req, res) => {
  */
 export const createAdmin = asyncHandler(async (req, res) => {
   try {
-    const { name, email, password, phone } = req.body;
+    const { name, email, password, phone, role } = req.body;
 
     // Validation
     if (!name || !email || !password) {
       return errorResponse(res, 400, "Name, email, and password are required");
+    }
+
+    // Employee role from Add Employee form (optional, defaults to admin)
+    const EMPLOYEE_ROLES = ['admin', 'manager', 'customer-care', 'calling-team', 'staff'];
+    if (role && !EMPLOYEE_ROLES.includes(role)) {
+      return errorResponse(res, 400, "Invalid role");
     }
 
     if (password.length < 6) {
@@ -604,6 +610,10 @@ export const createAdmin = asyncHandler(async (req, res) => {
 
     if (phone) {
       adminData.phone = phone;
+    }
+
+    if (role) {
+      adminData.role = role;
     }
 
     // Optional employee image (multipart field "profileImage", parsed by multer)

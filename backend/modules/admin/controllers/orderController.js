@@ -22,6 +22,12 @@ const ORDERS_CACHE_TTL_MS = 5 * 1000;
 export const clearAdminOrdersCache = () => {
   adminOrdersCache.clear();
 };
+// Employees with "staff" role must not see customer mobile number in Orders section
+const hideCustomerPhoneForStaff = (req, payload) => {
+  if (req.user?.role !== 'staff' || !payload?.orders) return payload;
+  return { ...payload, orders: payload.orders.map((o) => ({ ...o, customerPhone: '' })) };
+};
+
 export const getOrders = asyncHandler(async (req, res) => {
   try {
     const {
@@ -56,7 +62,7 @@ export const getOrders = asyncHandler(async (req, res) => {
 
     const cached = adminOrdersCache.get(cacheKey);
     if (cached && (Date.now() - cached.timestamp < ORDERS_CACHE_TTL_MS)) {
-      return successResponse(res, 200, "Orders retrieved successfully", cached.data);
+      return successResponse(res, 200, "Orders retrieved successfully", hideCustomerPhoneForStaff(req, cached.data));
     }
 
     // Build query
@@ -477,7 +483,7 @@ export const getOrders = asyncHandler(async (req, res) => {
       }
     };
     adminOrdersCache.set(cacheKey, { timestamp: Date.now(), data: responsePayload });
-    return successResponse(res, 200, 'Orders retrieved successfully', responsePayload);
+    return successResponse(res, 200, 'Orders retrieved successfully', hideCustomerPhoneForStaff(req, responsePayload));
   } catch (error) {
     console.error('Error fetching admin orders:', error);
     return errorResponse(res, 500, 'Failed to fetch orders');
@@ -533,6 +539,11 @@ export const getOrderById = asyncHandler(async (req, res) => {
 
     if (!order) {
       return errorResponse(res, 404, 'Order not found');
+    }
+
+    // Employees with "staff" role must not see customer mobile number
+    if (req.user?.role === 'staff' && order.userId && typeof order.userId === 'object') {
+      order.userId = { ...order.userId, phone: '' };
     }
 
     return successResponse(res, 200, 'Order retrieved successfully', {
